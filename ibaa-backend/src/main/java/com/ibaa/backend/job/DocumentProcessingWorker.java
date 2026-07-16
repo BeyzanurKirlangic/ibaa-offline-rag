@@ -1,0 +1,76 @@
+package com.ibaa.backend.job;
+
+import com.ibaa.backend.document.chunk.SemanticChunkService;
+import com.ibaa.backend.document.parser.DocumentParser;
+import com.ibaa.backend.document.parser.ParsedPage;
+import com.ibaa.backend.entity.Document;
+import com.ibaa.backend.entity.DocumentStatus;
+import com.ibaa.backend.rag.embedding.VectorStoreService;
+import com.ibaa.backend.repository.DocumentRepository;
+import dev.langchain4j.data.segment.TextSegment;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+@Service
+@RequiredArgsConstructor
+public class DocumentProcessingWorker {
+
+    private final JobQueueService jobQueueService;
+    private final DocumentRepository documentRepository;
+    private final DocumentParser documentParser;
+    private final SemanticChunkService semanticChunkService;
+    private final VectorStoreService vectorStoreService;
+
+    private final ExecutorService executorService = Executors.newFixedThreadPool(2);
+
+    public void startProcessing(UUID jobId, Long documentId) {
+        executorService.submit(() -> process(jobId, documentId));
+    }
+
+    private void process(UUID jobId, Long documentId) {
+        try {
+            jobQueueService.markRunning(jobId, "Belge işleniyor...");
+
+            Document document = documentRepository.findById(documentId)
+                    .orElseThrow(() -> new RuntimeException("Belge bulunamadı: " + documentId));
+
+            document.setStatus(DocumentStatus.PROCESSING);
+            documentRepository.save(document);
+
+            jobQueueService.updateProgress(jobId, 20, "Dosya okunuyor...");
+
+            List<ParsedPage> pages = documentParser.parse(document);
+
+            jobQueueService.updateProgress(jobId, 45, "Anlamlı metin parçaları hazırlanıyor...");
+
+            List<TextSegment> segments = semanticChunkService.createSegments(pages);
+
+            jobQueueService.updateProgress(jobId, 65, "Embedding oluşturuluyor...");
+
+            vectorStoreService.addSegments(segments);
+
+            jobQueueService.updateProgress(jobId, 90, "Vektörler kaydediliyor...");
+
+            document.setStatus(DocumentStatus.INDEXED);
+            document.setChunkCount(segments.size());
+            document.setProcessedAt(LocalDateTime.now());
+            documentRepository.save(document);
+
+            jobQueueService.markCompleted(jobId, "Belge başarıyla indekslendi. Chunk sayısı: " + segments.size());
+
+        } catch (Exception e) {
+            jobQueueService.markFailed(jobId, e.getMessage());
+
+            documentRepository.findById(documentId).ifPresent(document -> {
+                document.setStatus(DocumentStatus.FAILED);
+                documentRepository.save(document);
+            });
+        }
+    }
+}

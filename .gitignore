@@ -1,0 +1,32 @@
+# Node
+**/node_modules/
+**/dist/
+**/build/
+
+# Java
+**/target/
+**/*.class
+
+# IDE
+.idea/
+*.iml
+
+# VS Code
+.vscode/
+
+# Electron
+release/
+out/
+
+# Logs
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Runtime data
+ibaa-backend/data/
+
+# Dictionary source (105 MB)
+ibaa-backend/dictionary-source/gts.json
