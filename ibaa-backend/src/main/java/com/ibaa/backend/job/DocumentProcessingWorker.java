@@ -10,6 +10,7 @@ import com.ibaa.backend.repository.DocumentRepository;
 import dev.langchain4j.data.segment.TextSegment;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import com.ibaa.backend.document.render.PdfPageRenderingService;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -26,6 +27,7 @@ public class DocumentProcessingWorker {
     private final DocumentParser documentParser;
     private final SemanticChunkService semanticChunkService;
     private final VectorStoreService vectorStoreService;
+    private final PdfPageRenderingService pdfPageRenderingService;
 
     private final ExecutorService executorService = Executors.newFixedThreadPool(2);
 
@@ -46,6 +48,16 @@ public class DocumentProcessingWorker {
             jobQueueService.updateProgress(jobId, 20, "Dosya okunuyor...");
 
             List<ParsedPage> pages = documentParser.parse(document);
+            if (document.getFileName().toLowerCase().endsWith(".pdf")) {
+
+                jobQueueService.updateProgress(
+                        jobId,
+                        35,
+                        "PDF sayfaları görsele dönüştürülüyor..."
+    );
+
+                pdfPageRenderingService.render(document);
+}
 
             jobQueueService.updateProgress(jobId, 45, "Anlamlı metin parçaları hazırlanıyor...");
 

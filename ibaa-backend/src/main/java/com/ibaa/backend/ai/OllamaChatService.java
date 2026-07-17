@@ -13,21 +13,29 @@ import java.util.List;
 public class OllamaChatService {
 
     private final RestClient restClient;
+    private final AiModelConfig aiModelConfig;
 
     public OllamaChatService(
-            RestClient.Builder restClientBuilder
+            RestClient.Builder restClientBuilder,
+            AiModelConfig aiModelConfig
     ) {
+        this.aiModelConfig = aiModelConfig;
+
         this.restClient = restClientBuilder
-                .baseUrl(AiModelConfig.OLLAMA_BASE_URL)
+                .baseUrl(aiModelConfig.getOllamaBaseUrl())
                 .build();
     }
 
     /*
      * RAG cevapları için kullanılır.
-     * Mevcut Ollama üretim davranışı korunur.
      */
     public String generate(String prompt) {
-        return sendRequest(prompt, null);
+        OllamaOptions options = new OllamaOptions(
+                aiModelConfig.getChatTemperature(),
+                aiModelConfig.getChatTopP()
+        );
+
+        return sendRequest(prompt, options);
     }
 
     /*
@@ -37,8 +45,8 @@ public class OllamaChatService {
      */
     public String generateForEditing(String prompt) {
         OllamaOptions options = new OllamaOptions(
-                0.0,
-                0.7
+                aiModelConfig.getEditorTemperature(),
+                aiModelConfig.getEditorTopP()
         );
 
         return sendRequest(prompt, options);
@@ -56,7 +64,7 @@ public class OllamaChatService {
 
         OllamaChatRequest request =
                 new OllamaChatRequest(
-                        AiModelConfig.CHAT_MODEL_NAME,
+                        aiModelConfig.getChatModel(),
                         List.of(
                                 new OllamaMessage(
                                         "user",
@@ -84,7 +92,7 @@ public class OllamaChatService {
 
             throw new RuntimeException(
                     "Ollama modelinden boş cevap alındı: "
-                            + AiModelConfig.CHAT_MODEL_NAME
+                            + aiModelConfig.getChatModel()
             );
         }
 

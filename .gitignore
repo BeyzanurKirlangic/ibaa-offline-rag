@@ -23,7 +23,7 @@ out/
 
 # OS
 .DS_Store
-Thumbs.db
+Thumbs.dbp
 
 # Runtime data
 ibaa-backend/data/
