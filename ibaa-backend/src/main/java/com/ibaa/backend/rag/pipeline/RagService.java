@@ -12,92 +12,113 @@ import dev.langchain4j.rag.query.Query;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
-import java.util.Arrays;
 import java.util.List;
-import java.util.Set;
-import java.util.Locale;
 import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
 public class RagService {
 
+    private static final String NOT_FOUND_MESSAGE =
+            "Bu bilgi yüklenen belgelerde bulunamadı.";
+
     private final VectorStoreService vectorStoreService;
     private final OllamaChatService ollamaChatService;
-    
+    private final LlmRerankerService llmRerankerService;
 
     public AskResponse ask(String question) {
         if (question == null || question.isBlank()) {
-            throw new RuntimeException("Soru boş olamaz.");
+            throw new RuntimeException(
+                    "Soru boş olamaz."
+            );
         }
 
-        long retrievalStart = System.currentTimeMillis();
+        String cleanedQuestion = question.trim();
+
+        long retrievalStart =
+                System.currentTimeMillis();
 
         ContentRetriever retriever =
                 EmbeddingStoreContentRetriever.builder()
                         .embeddingStore(
-                                vectorStoreService.getEmbeddingStore()
+                                vectorStoreService
+                                        .getEmbeddingStore()
                         )
                         .embeddingModel(
-                                vectorStoreService.getEmbeddingModel()
+                                vectorStoreService
+                                        .getEmbeddingModel()
                         )
-                        .maxResults(8)
-                        .minScore(0.55)
+                        .maxResults(30)
+                        .minScore(0.40)
                         .build();
 
+        /*
+         * Sorguya artık belgeye özel kelimeler eklenmiyor.
+         * Kullanıcının gerçek sorusu doğrudan embedding
+         * modeline gönderiliyor.
+         */
         List<Content> retrievedContents =
-                retriever.retrieve(Query.from(question));
+                retriever.retrieve(
+                        Query.from(cleanedQuestion)
+                );
 
+        /*
+         * İlk retrieval sonucundan soruyla en alakalı
+         * dört içerik genel kurallarla seçiliyor.
+         */
         List<Content> contents =
-                rerankByKeywords(question, retrievedContents)
-                        .stream()
-                        .limit(3)
-                        .toList();
+                llmRerankerService.rerank(
+                        cleanedQuestion,
+                        retrievedContents,
+                        4
+                );
 
         long retrievalDuration =
-                System.currentTimeMillis() - retrievalStart;
+                System.currentTimeMillis()
+                        - retrievalStart;
 
-        System.out.println(
-                "[RAG] Retrieval süresi: "
-                        + retrievalDuration
-                        + " ms"
+        logRetrievalResult(
+                cleanedQuestion,
+                retrievedContents,
+                contents,
+                retrievalDuration
         );
-
-        System.out.println("==================================");
-        System.out.println("SORU = " + question);
-        System.out.println(
-                "Bulunan chunk sayısı = " + contents.size()
-        );
-
-        for (Content content : contents) {
-            System.out.println("----------------------------------");
-            System.out.println(
-                    content.textSegment().text()
-            );
-        }
-
-        System.out.println("==================================");
 
         if (contents.isEmpty()) {
             return AskResponse.builder()
-                    .answer(
-                            "Bu bilgi yüklenen belgelerde bulunamadı."
-                    )
+                    .answer(NOT_FOUND_MESSAGE)
                     .sources(List.of())
                     .build();
         }
 
+        /*
+         * compressContext kaldırıldı.
+         *
+         * ContextSelector tarafından seçilen chunk'ların
+         * tamamı modele gönderilir. Böylece bir anahtar
+         * kelimenin çevresinden rastgele karakter kesilmez.
+         */
         String context = contents.stream()
-                .map(content -> content.textSegment().text())
+                .map(content ->
+                        content.textSegment().text()
+                )
                 .collect(
                         Collectors.joining(
-                                "\n\n---\n\n"
+                                "\n\n"
+                                        + "--- BELGE PARÇASI ---"
+                                        + "\n\n"
                         )
                 );
 
-        String prompt = buildRagPrompt(
-                question,
-                context
+        String prompt =
+                buildRagPrompt(
+                        cleanedQuestion,
+                        context
+                );
+
+        System.out.println(
+                "[RAG] Prompt uzunluğu = "
+                        + prompt.length()
         );
 
         long generationStart =
@@ -107,7 +128,8 @@ public class RagService {
                 ollamaChatService.generate(prompt);
 
         long generationDuration =
-                System.currentTimeMillis() - generationStart;
+                System.currentTimeMillis()
+                        - generationStart;
 
         System.out.println(
                 "[RAG] Qwen cevap süresi: "
@@ -116,44 +138,7 @@ public class RagService {
         );
 
         List<SourceResponse> sources =
-                contents.stream()
-                        .map(content -> {
-                            TextSegment segment =
-                                    content.textSegment();
-
-                            String documentId =
-                                    segment.metadata()
-                                            .getString("documentId");
-
-                            String pageNumber =
-                                    segment.metadata()
-                                            .getString("pageNumber");
-
-                            return SourceResponse.builder()
-                                    .documentId(documentId)
-                                    .fileName(
-                                            segment.metadata()
-                                                    .getString("fileName")
-                                    )
-                                    .pageNumber(pageNumber)
-                                    .chunkIndex(
-                                            segment.metadata()
-                                                    .getString("chunkIndex")
-                                    )
-                                    .preview(
-                                            createPreview(
-                                                    segment.text()
-                                            )
-                                    )
-                                    .openUrl(
-                                            "/api/documents/"
-                                                    + documentId
-                                                    + "/file#page="
-                                                    + pageNumber
-                                    )
-                                    .build();
-                        })
-                        .toList();
+                createSources(contents);
 
         return AskResponse.builder()
                 .answer(answer)
@@ -161,109 +146,64 @@ public class RagService {
                 .build();
     }
 
-    
-
-
-    private List<Content> rerankByKeywords(
+    private void logRetrievalResult(
             String question,
-            List<Content> contents
+            List<Content> retrievedContents,
+            List<Content> selectedContents,
+            long retrievalDuration
     ) {
-        Set<String> questionKeywords =
-                extractKeywords(question);
-
-        return contents.stream()
-                .sorted((first, second) -> {
-                    int firstScore = keywordScore(
-                            questionKeywords,
-                            first.textSegment().text()
-                    );
-
-                    int secondScore = keywordScore(
-                            questionKeywords,
-                            second.textSegment().text()
-                    );
-
-                    return Integer.compare(
-                            secondScore,
-                            firstScore
-                    );
-                })
-                .toList();
-    }
-
-    private int keywordScore(
-            Set<String> questionKeywords,
-            String text
-    ) {
-        if (text == null || text.isBlank()) {
-            return 0;
-        }
-
-        String normalizedText = normalize(text);
-        int score = 0;
-
-        for (String keyword : questionKeywords) {
-            if (normalizedText.contains(keyword)) {
-                score++;
-            }
-        }
-
-        return score;
-    }
-
-    private Set<String> extractKeywords(String text) {
-        Set<String> stopWords = Set.of(
-                "ne",
-                "nedir",
-                "nasıl",
-                "hangi",
-                "kim",
-                "kaç",
-                "mi",
-                "mı",
-                "mu",
-                "mü",
-                "ve",
-                "veya",
-                "ile",
-                "için",
-                "bir",
-                "bu",
-                "şu",
-                "o",
-                "da",
-                "de",
-                "teslim",
-                "etmelidir",
-                "eder",
-                "edilir",
-                "olan",
-                "olarak"
+        System.out.println(
+                "[RAG] Retrieval süresi: "
+                        + retrievalDuration
+                        + " ms"
         );
 
-        return Arrays.stream(
-                        normalize(text).split("\\s+")
-                )
-                .filter(word -> word.length() >= 3)
-                .filter(word -> !stopWords.contains(word))
-                .collect(Collectors.toSet());
-    }
+        System.out.println(
+                "[RAG] Retriever sonucu: "
+                        + retrievedContents.size()
+        );
 
-    private String normalize(String text) {
-        if (text == null) {
-            return "";
+        System.out.println(
+                "[RAG] Seçilen chunk sayısı: "
+                        + selectedContents.size()
+        );
+
+        System.out.println(
+                "=================================="
+        );
+
+        System.out.println(
+                "SORU = " + question
+        );
+
+        for (Content content : selectedContents) {
+            TextSegment segment =
+                    content.textSegment();
+
+            System.out.println(
+                    "----------------------------------"
+            );
+
+            System.out.println(
+                    "Dosya: "
+                            + segment.metadata()
+                                    .getString("fileName")
+            );
+
+            System.out.println(
+                    "Sayfa: "
+                            + segment.metadata()
+                                    .getString("pageNumber")
+            );
+
+            System.out.println(
+                    segment.text()
+            );
         }
 
-        return text
-                .toLowerCase(
-                        Locale.forLanguageTag("tr-TR")
-                )
-                .replaceAll(
-                        "[^a-zçğıöşü0-9\\s]",
-                        " "
-                )
-                .replaceAll("\\s+", " ")
-                .trim();
+        System.out.println(
+                "=================================="
+        );
     }
 
     private String buildRagPrompt(
@@ -273,16 +213,19 @@ public class RagService {
         return """
                 Sen İBAA isimli tamamen çevrimdışı çalışan bir belge asistanısın.
 
-                Kullanıcının sorusunu yalnızca BAĞLAM bölümündeki bilgilere göre cevapla.
+                Kullanıcının sorusunu yalnızca BAĞLAM bölümündeki belge parçalarına göre cevapla.
 
                 Kurallar:
-                - Sadece sorulan konuya cevap ver.
-                - Konu dışındaki bağlam parçalarını kullanma.
-                - Aynı bilgiyi tekrarlama.
-                - Cevabı en fazla 4 kısa maddeyle ver.
+                - Yalnızca sorulan konuya cevap ver.
+                - BAĞLAM içinde bulunmayan bilgileri ekleme.
                 - Kendi genel bilgini kullanma.
-                - Cevap bağlamda yoksa yalnızca şunu yaz:
-                  "Bu bilgi yüklenen belgelerde bulunamadı."
+                - Belge parçalarında birbiriyle ilgisiz bölümler varsa kullanma.
+                - İsimleri, tarihleri, yılları, miktarları ve madde numaralarını dikkatli eşleştir.
+                - Aynı bilgiyi tekrar etme.
+                - Sorunun gerektirdiği ayrıntıyı koruyarak açık ve kısa cevap ver.
+                - Bir liste soruluyorsa kısa maddeler kullan.
+                - Kesin kanıt bulunmuyorsa yalnızca şu cümleyi yaz:
+                  Bu bilgi yüklenen belgelerde bulunamadı.
 
                 BAĞLAM:
                 %s
@@ -292,6 +235,49 @@ public class RagService {
 
                 CEVAP:
                 """.formatted(context, question);
+    }
+
+    private List<SourceResponse> createSources(
+            List<Content> contents
+    ) {
+        return contents.stream()
+                .map(content -> {
+                    TextSegment segment =
+                            content.textSegment();
+
+                    String documentId =
+                            segment.metadata()
+                                    .getString("documentId");
+
+                    String pageNumber =
+                            segment.metadata()
+                                    .getString("pageNumber");
+
+                    return SourceResponse.builder()
+                            .documentId(documentId)
+                            .fileName(
+                                    segment.metadata()
+                                            .getString("fileName")
+                            )
+                            .pageNumber(pageNumber)
+                            .chunkIndex(
+                                    segment.metadata()
+                                            .getString("chunkIndex")
+                            )
+                            .preview(
+                                    createPreview(
+                                            segment.text()
+                                    )
+                            )
+                            .openUrl(
+                                    "/api/documents/"
+                                            + documentId
+                                            + "/file#page="
+                                            + pageNumber
+                            )
+                            .build();
+                })
+                .toList();
     }
 
     private String createPreview(String text) {
@@ -307,6 +293,7 @@ public class RagService {
             return cleaned;
         }
 
-        return cleaned.substring(0, 180) + "...";
+        return cleaned.substring(0, 180)
+                + "...";
     }
 }

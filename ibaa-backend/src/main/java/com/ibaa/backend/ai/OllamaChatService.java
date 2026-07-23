@@ -32,7 +32,9 @@ public class OllamaChatService {
     public String generate(String prompt) {
         OllamaOptions options = new OllamaOptions(
                 aiModelConfig.getChatTemperature(),
-                aiModelConfig.getChatTopP()
+                aiModelConfig.getChatTopP(),
+                8192,
+                512
         );
 
         return sendRequest(prompt, options);
@@ -46,7 +48,9 @@ public class OllamaChatService {
     public String generateForEditing(String prompt) {
         OllamaOptions options = new OllamaOptions(
                 aiModelConfig.getEditorTemperature(),
-                aiModelConfig.getEditorTopP()
+                aiModelConfig.getEditorTopP(),
+                8192,
+                512
         );
 
         return sendRequest(prompt, options);
@@ -115,8 +119,15 @@ public class OllamaChatService {
 
     private record OllamaOptions(
             double temperature,
+
             @JsonProperty("top_p")
-            double topP
+            double topP,
+
+            @JsonProperty("num_ctx")
+            int numCtx,
+
+            @JsonProperty("num_predict")
+            int numPredict
     ) {
     }
 
