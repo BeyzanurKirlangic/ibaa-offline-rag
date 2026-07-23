@@ -119,16 +119,54 @@ public class DocumentService {
             .orElseThrow(() -> new RuntimeException("Belge bulunamadı: " + documentId));
             
 }
+
+
+public Path resolveDocumentPath(Document document) {
+    if (document == null) {
+        throw new RuntimeException("Belge bilgisi bulunamadı.");
+    }
+
+    String storedFileName = document.getStoredFileName();
+
+    if (storedFileName != null && !storedFileName.isBlank()) {
+        Path currentUploadPath = Path.of(uploadDir)
+                .toAbsolutePath()
+                .normalize()
+                .resolve(storedFileName)
+                .normalize();
+
+        if (Files.exists(currentUploadPath)) {
+            return currentUploadPath;
+        }
+    }
+
+    String savedFilePath = document.getFilePath();
+
+    if (savedFilePath != null && !savedFilePath.isBlank()) {
+        Path legacyPath = Path.of(savedFilePath)
+                .toAbsolutePath()
+                .normalize();
+
+        if (Files.exists(legacyPath)) {
+            return legacyPath;
+        }
+    }
+
+    throw new RuntimeException(
+            "Dosya bulunamadı: " + document.getFileName()
+    );
+}
     @Transactional
 public void deleteDocument(Long documentId) {
     Document document = getDocumentEntityById(documentId);
 
     Path filePath = null;
 
-    if (document.getFilePath() != null && !document.getFilePath().isBlank()) {
-        filePath = Path.of(document.getFilePath())
-                .toAbsolutePath()
-                .normalize();
+    try {
+        filePath = resolveDocumentPath(document);
+    } catch (RuntimeException ignored) {
+        // Fiziksel dosya daha önce kaldırılmış olsa bile
+        // veritabanı ve vektör kayıtları silinebilsin.
     }
 
     try {

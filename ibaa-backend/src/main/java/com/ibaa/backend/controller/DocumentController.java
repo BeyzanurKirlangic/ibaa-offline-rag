@@ -42,13 +42,14 @@ public class DocumentController {
         try {
             Document document = documentService.getDocumentEntityById(documentId);
 
-            Path filePath = Path.of(document.getFilePath()).toAbsolutePath().normalize();
+            Path filePath = documentService.resolveDocumentPath(document);
             Resource resource = new UrlResource(filePath.toUri());
 
-            if (!resource.exists()) {
-                throw new RuntimeException("Dosya bulunamadı: " + document.getFileName());
-            }
-
+            if (!resource.exists() || !resource.isReadable()) {
+                throw new RuntimeException(
+                        "Dosya okunamadı: " + document.getFileName()
+                );
+}
             return ResponseEntity.ok()
                     .contentType(MediaType.APPLICATION_PDF)
                     .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + document.getFileName() + "\"")
