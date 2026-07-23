@@ -39,6 +39,15 @@
       "assets/**/*",
       "package.json"
     ],
+
+     "extraResources": [
+    {
+      "from": "../ibaa-backend/target/ibaa-backend-0.0.1-SNAPSHOT.jar",
+      "to": "backend/ibaa-backend-0.0.1-SNAPSHOT.jar"
+    }
+  ],
+
+    
     "win": {
       "target": "nsis",
       "icon": "assets/ibaa-logo.ico"

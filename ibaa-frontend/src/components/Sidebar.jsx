@@ -1,3 +1,4 @@
+
 import { Fragment, useMemo, useState } from "react";
 import {
   MessageSquare,
@@ -47,7 +48,7 @@ export default function Sidebar({
       <div className="sidebarTop">
         <div className="brand">
           <img
-            src="/logo.jpg"
+            src="./logo.jpg"
             alt="İlkadım Belediyesi"
             className="realLogo"
           />

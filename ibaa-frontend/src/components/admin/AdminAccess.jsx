@@ -146,17 +146,7 @@ export default function AdminAccess() {
     }
   };
 
-  const handleUpdateDocument = () => {
-    if (!selectedDocumentId) {
-      setPanelError("Güncellenecek dosyayı listeden seçin.");
-      return;
-    }
-
-    setPanelMessage("");
-    setPanelError(
-      "Dosya güncelleme endpoint'i sonraki backend adımında bağlanacak."
-    );
-  };
+ 
 
   const handleDeleteDocument = async () => {
   if (!selectedDocumentId) {
@@ -373,19 +363,7 @@ export default function AdminAccess() {
                 </button>
               </div>
 
-              <div className="adminActionCard">
-                <RefreshCcw size={24} />
-
-                <h3>Dosya Güncelle</h3>
-
-                <p>
-                  Seçili belgeyi yeni dosyayla değiştirip yeniden indexleyin.
-                </p>
-
-                <button onClick={handleUpdateDocument}>
-                  Güncelle
-                </button>
-              </div>
+             
 
               <div className="adminActionCard danger">
                 {isDeleting ? (
